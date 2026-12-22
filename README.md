@@ -2,7 +2,7 @@
 
 这套配置基于 [NvChad](https://github.com/NvChad/NvChad) 和 [NvChad Starter](https://github.com/NvChad/starter)。在 Windows 上用 WezTerm 打开 Neovim，VimTeX 负责持续编译，SumatraPDF 负责预览。英文默认用 pdfLaTeX，中文自动切到 XeLaTeX。
 
-**已经配置好**就从下面的日常操作开始。**换电脑或首次安装**请先看[安装与恢复](#安装与恢复)和[设置反向搜索](#设置反向搜索)。
+**已经配置好**就从下面的日常操作开始。**换电脑或首次安装**请先看 [Windows 一键安装](#windows-一键安装)。
 
 ## 日常操作
 
@@ -61,23 +61,42 @@
 
 ## 安装与恢复
 
-1. 安装 Git、Neovim、WezTerm、SumatraPDF、MiKTeX 或 TeX Live。确保有 `latexmk`、pdfLaTeX、XeLaTeX、SyncTeX 和所需宏包。中文示例需要 `ctex`。这套配置使用 `vim.lsp.config` 和 `vim.lsp.enable`，本机验证环境为 Neovim 0.14 开发版。
-2. 安装 Perl、ripgrep 和 fd。Windows 上缺哪项就执行对应的命令，装好后重新打开 WezTerm。
+### Windows 一键安装
+
+适用于 Windows 10/11 x64，需要可联网的 PowerShell 5.1、系统自带的 `curl.exe`、`tar.exe` 和 .NET Framework 4.x。请用平时写论文的 Windows 账户运行，选择自己可写的本地目录。
+
+1. 下载 [main 分支的 ZIP](https://github.com/SivanLaai/nvimrc/archive/refs/heads/main.zip)，完整解压。已有完整配置包可直接用。若仓库默认打开的是 `master`，请切换到 `main`。
+2. 关闭 Neovim 和 SumatraPDF。双击 [install.cmd](install.cmd)，在提示处按回车使用 **`D:\Program Files`**，或输入 `E:\Apps`、`F:/Program Files` 等目录。路径含空格时不需要额外引号。没有 D 盘时请直接输入其他目录，脚本不会自动改用 C 盘。
+3. 等待安装完成。从开始菜单打开 **Neovim (WezTerm)**，或者重新打开 WezTerm，在论文目录运行 `nvim main.tex`。按下文的[快速自测](#快速自测)验证编译和双向跳转。
+
+如果 Windows 提示下载的脚本无法运行，请先核对文件来源和内容。确认可信后，可在 ZIP 的「属性」中解除锁定，再重新解压。脚本不会永久修改 PowerShell 执行策略。
+
+也可以在解压后的目录打开 PowerShell。第一条命令只预览安装计划，第二条直接使用指定路径。省略 `-InstallDir` 和 `-WhatIf` 即可交互选择。
 
 ```powershell
-winget install -e --id StrawberryPerl.StrawberryPerl
-winget install -e --id BurntSushi.ripgrep.MSVC
-winget install -e --id sharkdp.fd
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -WhatIf
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -InstallDir "E:\Program Files"
 ```
 
-3. 确认工具所在目录已加入 `PATH`。在 PowerShell 中检查。
+### 安装范围
+
+- **软件**　[安装脚本](install.ps1) 先检查指定目录和 `PATH`，复用已有程序。缺少时会下载 MinGit、Neovim、[WezTerm](https://wezterm.org/install/windows.html)、[SumatraPDF 便携版](https://www.sumatrapdfreader.org/docs/SumatraPDF-portable)、ripgrep、fd 和 [Strawberry Perl](https://strawberryperl.com/)。程序下载包会先校验 SHA-256。新程序目录加入当前用户的 `PATH`。
+- **LaTeX**　已有可用的 TeX Live 或 MiKTeX 时继续使用。新机器通过 [MiKTeX 官方部署工具](https://docs.miktex.org/manual/miktexsetup.html) 安装基础版，补装 `latexmk`、`ctex`、`xecjk`、`fontspec` 等包，并为新安装的 MiKTeX 启用按需补包。已有发行版缺少命令或中文宏包时，用其包管理器补齐。
+- **配置与插件**　优先复制安装脚本同目录的完整配置。单独运行 `install.ps1` 时会通过 Git 拉取 `SivanLaai/nvimrc` 的 `main` 分支。全新安装时，配置和插件数据分别在安装根目录的 `nvimrc` 和 `nvim-data` 下。脚本在 `%LOCALAPPDATA%` 创建对应的目录联接，保留 Neovim 的标准入口。已有配置和数据不会搬迁。检测到其他 Neovim 配置时会停止，请先自行备份。
+- **预览**　脚本编译反向搜索启动器，备份有改动的 SumatraPDF 设置文件，只更新双向跳转需要的两项。无需再手工执行下节命令。便携版的设置文件位于程序旁，安装版通常在 `%LOCALAPPDATA%\SumatraPDF`。
+- **重试**　下载中断后在原目录重跑。安装根目录下的 `.nvimrc-setup` 缓存下载包和 MiKTeX 安装源。安装成功后可以删除这个缓存目录。已有程序、Windows 的用户设置、开始菜单快捷方式及系统临时文件仍可能位于系统盘。
+
+### 手动检查或恢复
+
+在新开的 PowerShell 中检查依赖。
 
 ```powershell
 Get-Command git, nvim, wezterm, SumatraPDF.exe, perl, rg, fd, latexmk, pdflatex, xelatex, synctex
 ```
 
-4. 先备份已有的 Neovim 配置。把本仓库克隆或解压到 `%LOCALAPPDATA%\nvim`，确保 `init.lua` 就在该目录下。启动 `nvim`，等待插件安装完成。用 `:Lazy restore` 恢复 `lazy-lock.json` 锁定的版本，然后重启 Neovim。需要升级插件时再用 `:Lazy sync`，它也会清理未使用的插件并更新锁文件。
-5. 在 `:Mason` 中检查 `texlab`，缺少时执行 `:MasonInstall texlab`。用 `:checkhealth vimtex` 检查编译和预览环境。
+手动部署时，将完整配置放到 `%LOCALAPPDATA%\nvim`，确保 `init.lua` 就在该目录下。启动 Neovim 后执行 `:Lazy restore` 恢复 `lazy-lock.json` 锁定的版本。需要升级插件时再用 `:Lazy sync`，该命令也会清理未使用的插件并更新锁文件。
+
+运行 `:Mason` 检查 Texlab 和 Tree-sitter CLI，缺少时执行 `:MasonInstall texlab tree-sitter-cli`。用 `:checkhealth vimtex` 检查编译和预览环境。
 
 ## 设置反向搜索
 
