@@ -26,9 +26,36 @@ local function wezterm_parent(pid)
   end
 end
 
+-- VimTeX compares full source paths case-sensitively. On Windows, project.nvim
+-- may store e:\... while SyncTeX reports E:\... for the very same file.
+local function project_source(channel)
+  local projects = vim.rpcrequest(channel, "nvim_eval",
+    "map(vimtex#state#list_all(), {_, p -> [p.root, p.get_sources()]})")
+  local target = vim.fn.tolower(vim.fn.resolve(file))
+  for _, project in ipairs(projects) do
+    local root, sources = unpack(project)
+    for _, relative in ipairs(sources) do
+      local source = vim.fn["vimtex#paths#join"](root, relative)
+      if vim.fn.tolower(source) == target then
+        return source
+      end
+    end
+  end
+end
+
 local function jump(channel)
-  -- VimTeX checks project ownership before changing the buffer or cursor.
-  local result = vim.rpcrequest(channel, "nvim_call_function", "vimtex#view#inverse_search", { line, file, 0 })
+  local function inverse(path)
+    return vim.rpcrequest(channel, "nvim_call_function", "vimtex#view#inverse_search", { line, path, 0 })
+  end
+
+  local result = inverse(file)
+  if result == -2 and vim.fn.has("win32") == 1 then
+    -- Retry only a complete path found in this instance's own project list.
+    local source = project_source(channel)
+    if source then
+      result = inverse(source)
+    end
+  end
   if result ~= 0 then
     return false
   end
