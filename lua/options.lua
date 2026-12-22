@@ -1,4 +1,5 @@
 require "nvchad.options"
+require("configs.tex_statusline").setup()
 
 -- add yours here!
 
