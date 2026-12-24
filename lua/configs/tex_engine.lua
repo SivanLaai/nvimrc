@@ -1,4 +1,5 @@
 local M = {}
+local watch = vim.fn.has("win32") == 1 and require("configs.tex_watch")
 
 local han = vim.regex("[㐀-䶿一-鿿]")
 local names = { ["-pdf"] = "pdflatex", ["-xelatex"] = "xelatex", ["-lualatex"] = "lualatex" }
@@ -78,26 +79,42 @@ local function refresh(initial)
   if not restart and not (vim.b.tex_start_pending and vim.g.vimtex_auto_compile == 1) then
     return
   end
-  local buf = vim.api.nvim_get_current_buf()
-  vim.schedule(function()
-    if not vim.api.nvim_buf_is_loaded(buf) then
+  local buf, id = vim.api.nvim_get_current_buf(), vim.b.vimtex_id
+  local retries = 0
+  local function start()
+    if not vim.api.nvim_buf_is_loaded(buf) or vim.b[buf].vimtex_id ~= id then
       return
     end
     vim.api.nvim_buf_call(buf, function()
-      if vim.fn.exists("b:vimtex") == 1 and vim.fn.eval("b:vimtex.is_compileable() ? 1 : 0") == 1 then
-        vim.b.tex_start_pending = false
-        if vim.fn.eval("b:vimtex.compiler.is_running() ? 1 : 0") == 0 then
-          vim.fn["vimtex#compiler#start"]()
+      if vim.fn.exists("b:vimtex") ~= 1 or vim.fn.eval("b:vimtex.is_compileable() ? 1 : 0") == 0 then
+        return
+      end
+      local running = vim.fn.eval("b:vimtex.compiler.is_running() ? 1 : 0") == 1
+      -- Windows may still be closing the previous job after a stop/restart.
+      if watch and ((restart and running) or (not running and watch.busy())) then
+        if retries < 10 then
+          retries = retries + 1
+          vim.defer_fn(start, 75)
+        else
+          vim.b.tex_start_pending = true
+          vim.notify_once("VimTeX 已在编译这篇论文。原任务停止后，保存 .tex 文件即可接管。")
         end
+        return
+      end
+      vim.b.tex_start_pending = false
+      if not running then
+        vim.fn["vimtex#compiler#start"]()
       end
     end)
-  end)
+  end
+  vim.schedule(start)
 end
 
 function M.setup()
   -- Empty fallback lets us supply exactly one inferred flag in the project options.
   vim.g.vimtex_compiler_latexmk_engines = { _ = "" }
   local group = vim.api.nvim_create_augroup("user_vimtex", { clear = true })
+  if watch then watch.setup(group) end
   vim.api.nvim_create_autocmd("User", {
     group = group,
     pattern = "VimtexEventInitPost",

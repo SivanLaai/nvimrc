@@ -51,6 +51,15 @@
 
 主文件为 `main.tex` 时，打开的是 `build/main.pdf`。请保留同目录下的 `main.synctex.gz`。直接打开项目根目录里的旧 PDF 可能导致双向定位失效。
 
+### Windows 上的自动编译与退出
+
+- **同一篇论文共用一个任务**　按主文件的完整路径识别论文。通过最近项目、会话或反向搜索打开时，`E:\Paper\main.tex` 和 `e:\paper\main.tex` 共用同一个 `latexmk`。不同目录里的同名论文可以同时编译。
+- **在两个 Neovim 中打开同一篇论文**　先启动编译的实例负责监听。两个窗口保存到磁盘的修改都会被它检测到。`:VimtexStatus` 只显示当前实例的任务。要换到另一个实例编译，先在原实例运行 `:VimtexStop` 或退出，再在另一个实例保存 `.tex`，或按 `,lc` 启动。
+- **关闭论文**　用 `:bdelete` 关闭文件。最后一个关联的 LaTeX 缓冲区卸载后，持续编译自动停止。切换到其他文件、隐藏缓冲区或只关闭分屏时，只要还有已加载的论文章节，编译就会继续。用 `:ls` 查看缓冲区，想保留文件并暂停编译可用 `:VimtexStop`。
+- **在任务管理器里检查**　同一组里可以同时看到后台运行的 `nvim.exe -l`（运行 `latexmk_win.lua`）、`latexmk.exe` 和 `perl.exe`。它们共同完成一次持续编译。用 `:VimtexStatus!` 查看当前编辑器管理的所有论文。
+- **退出编辑器**　每个编译任务由独立的 Windows 作业对象管理。退出 Neovim 或编辑器意外终止时，会清理这个任务的 `latexmk`、Perl 和编译子进程。SumatraPDF 保持打开。手动从终端运行的编译命令不在管理范围内，请避免同时向同一个 `build` 目录编译同一篇论文。
+- **更新参考文献**　保存已引用的 `.bib` 后，`latexmk` 会按需运行 BibTeX 并重新生成 PDF。若文献编号仍为 `[?]`，先确认负责监听的窗口和 `:VimtexInfo` 中的主文件，再检查 `build/main.blg`（BibTeX）和 `build/main.log`（LaTeX）。确认没有其他任务在编译后，可依次执行 `:VimtexStop`、`:VimtexCompile -g` 强制重编一次并继续监听。请把 `main` 换成自己的主文件名。
+
 ### 如何选择引擎
 
 状态栏文件名旁显示当前论文的引擎。打开或保存文档时，按照以下优先级选择。
@@ -146,5 +155,6 @@ $editor = (Get-Command nvim.exe -CommandType Application).Source
 | [lua/plugins/init.lua](lua/plugins/init.lua) 和 [lua/plugins/telescope.lua](lua/plugins/telescope.lua) | 插件、会话、项目识别规则 |
 | [lua/configs/vimtex.lua](lua/configs/vimtex.lua) | 持续编译、输出目录、预览和目录窗口 |
 | [lua/configs/tex_engine.lua](lua/configs/tex_engine.lua) 和 [lua/configs/tex_statusline.lua](lua/configs/tex_statusline.lua) | 编译引擎判断和状态栏显示 |
+| [lua/configs/tex_watch.lua](lua/configs/tex_watch.lua) 和 [lua/configs/latexmk_win.lua](lua/configs/latexmk_win.lua) | Windows 路径识别、重复编译检查与进程清理 |
 | [lua/configs/lspconfig.lua](lua/configs/lspconfig.lua) 和 [lua/configs/texmagic.lua](lua/configs/texmagic.lua) | Texlab 的构建与预览参数 |
 | [after/ftplugin/tex.lua](after/ftplugin/tex.lua) | 仅对 LaTeX 文件生效的鼠标跳转 |
