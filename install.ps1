@@ -6,10 +6,16 @@
   .\install.ps1
 .EXAMPLE
   .\install.ps1 -InstallDir 'E:\Tools' -WhatIf
+.EXAMPLE
+  .\install.ps1 -Msys2Only -InstallDir 'E:\Program Files' -Msys2ChinaMirror
 #>
 [CmdletBinding()]
 param(
     [string]$InstallDir,
+    [string]$Msys2Dir,
+    [switch]$Msys2Only,
+    [switch]$SkipMsys2,
+    [switch]$Msys2ChinaMirror,
     [switch]$WhatIf
 )
 
@@ -88,7 +94,7 @@ $texSetup = @{
     Hash = '0571e90f6d94353089b4f189fd82a532f9fe559a388c7e7f1102b14b3c1ae27d'
 }
 
-function Get-PackageDirectory($Package) {
+function Get-VerifiedDownload($Package) {
     $cache = Join-Path $root '.nvimrc-setup'
     [IO.Directory]::CreateDirectory($cache) | Out-Null
     $zip = Join-Path $cache ([IO.Path]::GetFileName($Package.Url))
@@ -113,7 +119,12 @@ function Get-PackageDirectory($Package) {
         }
         Move-Item -LiteralPath $partial -Destination $zip -Force
     }
-    $temp = Join-Path $cache ([guid]::NewGuid().ToString('N'))
+    return $zip
+}
+
+function Get-PackageDirectory($Package) {
+    $zip = Get-VerifiedDownload $Package
+    $temp = Join-Path ([IO.Path]::GetDirectoryName($zip)) ([guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($temp) | Out-Null
     Invoke-Tool "$env:SystemRoot\System32\tar.exe" @('-xf',$zip,'-C',$temp)
     if ($Package.Name -eq 'SumatraPDF') {
@@ -257,6 +268,246 @@ function Add-UserPath([string[]]$Entries) {
     }
 }
 
+function Test-MsysRoot([string]$Dir) {
+    return [IO.File]::Exists("$Dir\msys2_shell.cmd") -and [IO.File]::Exists("$Dir\usr\bin\pacman.exe") -and
+        [IO.File]::Exists("$Dir\usr\bin\bash.exe")
+}
+
+function Resolve-MsysRoot {
+    if ($Msys2Dir) { return Resolve-InstallDirectory $Msys2Dir }
+    $preferred = Join-Path $root 'msys64'
+    if (Test-MsysRoot $preferred) { return $preferred }
+    $launcher = Find-Application 'msys2_shell.cmd'
+    if ($launcher -and (Test-MsysRoot (Split-Path $launcher))) { return Split-Path $launcher }
+    # The official installer registers shortcuts even when MSYS2 is not on PATH.
+    foreach ($folder in 'Programs','CommonPrograms') {
+        $link = Join-Path ([Environment]::GetFolderPath($folder)) 'MSYS2\MSYS2 UCRT64.lnk'
+        if ([IO.File]::Exists($link)) {
+            $target = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+            if ($target -and (Test-MsysRoot (Split-Path $target))) { return Split-Path $target }
+        }
+    }
+    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+        if ($drive.DriveType -ne 'Fixed' -or -not $drive.IsReady) { continue }
+        foreach ($relative in 'msys64','Program Files\msys64') {
+            $candidate = Join-Path $drive.Name $relative
+            if (Test-MsysRoot $candidate) { return $candidate }
+        }
+    }
+    return $preferred
+}
+
+function Install-MsysPackages([string]$Dir) {
+    $pacman = "$Dir\usr\bin\pacman.exe"
+    $packages = @('git','openssh','perl','make','patch','rsync','zip','unzip','diffutils','bash-completion')
+    $installed = @(& $pacman -Qq)
+    if ($LASTEXITCODE) { throw '无法读取 MSYS2 包数据库。' }
+    if (-not ($packages | Where-Object { $_ -notin $installed })) {
+        Write-Host 'MSYS2 软件包已就绪。'
+        return
+    }
+    # A core upgrade can terminate MSYS2 terminals. Never close a user's shell.
+    $open = Get-Process -Name bash,sh,mintty,pacman -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -like "$Dir\usr\bin\*" }
+    if ($open -or [IO.File]::Exists("$Dir\var\lib\pacman\db.lck")) {
+        throw "MSYS2 正在使用。请保存工作并关闭该环境的终端后，在 CMD 中重试。"
+    }
+    $oldPath = $env:Path
+    $oldSystem = $env:MSYSTEM
+    $temporary = $null
+    try {
+        $env:Path = "$Dir\usr\bin;$env:SystemRoot\System32;$env:SystemRoot"
+        $env:MSYSTEM = 'MSYS'
+        $opts = @('--noconfirm')
+        if ($Msys2ChinaMirror) {
+            # Select HTTPS mirrors already distributed by MSYS2 for this run only.
+            $conf = [IO.File]::ReadAllText("$Dir\etc\pacman.conf")
+            foreach ($repo in 'msys','mingw') {
+                $include = "Include = /etc/pacman.d/mirrorlist.$repo"
+                $lines = @(Get-Content -LiteralPath "$Dir\etc\pacman.d\mirrorlist.$repo" |
+                    Where-Object { $_ -match '^Server = https://mirrors\.(bfsu|ustc|tuna\.tsinghua)\.edu\.cn/msys2/' })
+                if (!$lines -or !$conf.Contains($include)) { throw '未找到对应镜像，请去掉 -Msys2ChinaMirror 后重试。' }
+                $conf = $conf.Replace($include, ($lines -join [char]10))
+            }
+            $leaf = 'nvimrc-' + [guid]::NewGuid().ToString('N') + '.conf'
+            $temporary = Join-Path "$Dir\tmp" $leaf
+            [IO.File]::WriteAllText($temporary, $conf, $utf8)
+            $opts += '--config',"/tmp/$leaf"
+        }
+        # A second invocation finishes the upgrade after any runtime update.
+        Invoke-Tool $pacman ($opts + '-Syu')
+        Invoke-Tool $pacman ($opts + @('-Su','--needed') + $packages)
+        Invoke-Tool $pacman (@('-Q') + $packages)
+    } finally {
+        $env:Path = $oldPath
+        $env:MSYSTEM = $oldSystem
+        if ($temporary -and [IO.File]::Exists($temporary)) { Remove-Item -LiteralPath $temporary }
+    }
+}
+
+function Connect-MsysSsh([string]$HomeDir) {
+    $windowsSsh = Join-Path $env:USERPROFILE '.ssh'
+    $shared = Join-Path $HomeDir '.ssh'
+    if ($shared -eq $windowsSsh) { return }
+    $existing = Get-ChildItem -LiteralPath $HomeDir -Force | Where-Object Name -eq '.ssh'
+    if ($existing) {
+        if ($existing.LinkType -in 'Junction','SymbolicLink' -and
+            [string]$existing.Target -eq $windowsSsh -and (Test-Path -LiteralPath $shared -PathType Container)) {
+            Write-Host "已共享  $shared -> $windowsSsh"
+            return
+        }
+        throw "已保留 MSYS2 中原有的 $shared。请先确认并自行合并，再移走该目录或旧链接后重试。"
+    }
+    if (-not [IO.Directory]::Exists($windowsSsh)) {
+        [IO.Directory]::CreateDirectory($windowsSsh) | Out-Null
+    }
+    New-Item -ItemType Junction -Path $shared -Target $windowsSsh -ErrorAction Stop | Out-Null
+    Write-Host "已联接  $shared -> $windowsSsh"
+}
+
+function Write-SetupFile([string]$File, [string]$Content) {
+    if (Test-Path -LiteralPath $File) {
+        $item = Get-Item -Force -LiteralPath $File
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "已保留已有目录或链接 $File"
+        }
+        $old = [IO.File]::ReadAllText($File)
+        if ($old -ceq $Content) { return }
+        if (!$old.StartsWith('# nvimrc managed') -and !$old.StartsWith('@rem nvimrc managed')) {
+            throw "已有同名文件，未覆盖 $File"
+        }
+    }
+    [IO.File]::WriteAllText($File, $Content, $utf8)
+}
+
+function Install-MsysCommands([string]$Dir) {
+    # Only put launchers on the user PATH. Windows Git, OpenSSH and Perl keep
+    # their own DLLs and the shell's PATH changes are local to each command.
+    $bin = Join-Path $Dir 'nvimrc-cmd'
+    [IO.Directory]::CreateDirectory($bin) | Out-Null
+    $preamble = @('@rem nvimrc managed','@echo off','setlocal DisableDelayedExpansion')
+    $commands = @('msys2','bash','pacman','make','patch','rsync','zip','unzip','diff')
+    foreach ($name in 'ssh','scp','sftp','ssh-keygen','perl') {
+        if (!(Find-Application "$name.exe")) { $commands += $name }
+    }
+    foreach ($name in $commands) {
+        $lines = $preamble
+        if ($name -in 'msys2','bash') {
+            $lines += 'set "MSYSTEM=UCRT64"','set "CHERE_INVOKING=1"','"%~dp0..\usr\bin\bash.exe" --login %*'
+        } else {
+            $lines += 'set "PATH=%~dp0..\usr\bin;%PATH%"'
+            $lines += '"%~dp0..\usr\bin\' + $name + '.exe" %*'
+        }
+        $lines += 'exit /b %errorlevel%',''
+        Write-SetupFile "$bin\$name.cmd" ($lines -join [Environment]::NewLine)
+    }
+    $script:paths += $bin
+}
+
+function Set-MsysBashPath([string]$Dir, [string]$HomeDir) {
+    # Restrict the import to installed Windows tools, without inheriting a
+    # transient terminal/agent PATH or overriding /usr/bin/git and /usr/bin/ssh.
+    $oldPath = $env:Path
+    try {
+        $env:Path = ($paths + @([Environment]::ExpandEnvironmentVariables(
+            [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
+            [Environment]::GetEnvironmentVariable('Path','User')))) -join ';'
+        $dirs = foreach ($tool in 'nvim','rg','fd','latexmk','pdflatex','xelatex','synctex','SumatraPDF','wezterm','gh','perl','git','ssh') {
+            $exe = Find-Application "$tool.exe"
+            if ($exe) { [IO.Path]::GetDirectoryName($exe) }
+        }
+    } finally { $env:Path = $oldPath }
+    if (!$dirs) { return }
+    $joined = ($dirs | Select-Object -Unique) -join ';'
+    $unix = & "$Dir\usr\bin\cygpath.exe" -up $joined
+    if ($LASTEXITCODE -or !$unix -or $unix -match "[\r\n]") { throw '无法转换 Windows 工具路径。' }
+    $quoted = "'" + $unix.Replace("'", "'\''") + "'"
+    $configDir = Join-Path $HomeDir '.config\nvimrc'
+    [IO.Directory]::CreateDirectory($configDir) | Out-Null
+    # Keep Bash on MSYS2 tools. Only Windows Neovim and MiKTeX should
+    # prefer native Git, OpenSSH and Strawberry Perl in their children.
+    $script = @(
+        '# nvimrc managed'
+        ('_nvimrc_win=' + $quoted)
+        'case ":$PATH:" in *":$_nvimrc_win:"*) ;; *) export PATH="$PATH:$_nvimrc_win" ;; esac'
+        'if command -v nvim.exe >/dev/null && ! declare -F nvim >/dev/null; then'
+        '  nvim() { HOME="$(cygpath -u "$USERPROFILE")" PATH="$_nvimrc_win:$PATH" command nvim.exe "$@"; }'
+        'fi'
+        'if command -v latexmk.exe >/dev/null && ! declare -F latexmk >/dev/null; then'
+        '  latexmk() { PATH="$_nvimrc_win:$PATH" command latexmk.exe "$@"; }'
+        'fi'
+        ''
+    ) -join [char]10
+    Write-SetupFile "$configDir\windows-tools.sh" $script
+    # Use the profile Bash already reads. Creating .bash_profile when only
+    # .profile exists would silently disable the user's existing startup file.
+    $profileFile = "$HomeDir\.bash_profile"
+    foreach ($file in '.bash_profile','.bash_login','.profile') {
+        if ([IO.File]::Exists("$HomeDir\$file")) { $profileFile = "$HomeDir\$file"; break }
+    }
+    $include = '[ ! -r "$HOME/.config/nvimrc/windows-tools.sh" ] || . "$HOME/.config/nvimrc/windows-tools.sh"'
+    if (![IO.File]::Exists($profileFile) -or ![IO.File]::ReadAllText($profileFile).Contains($include)) {
+        [IO.File]::AppendAllText($profileFile, ([char]10 + $include + [char]10), $utf8)
+    }
+}
+
+function Set-MsysGitIdentity([string]$Dir) {
+    # Keep other Git settings (particularly credential helpers) independent.
+    # The two fields stay local, in the user's own Git configuration.
+    $copyIdentity = @'
+set -e
+win="$(cygpath -u "$USERPROFILE")/.gitconfig"
+if [[ -r "$win" && ! "$win" -ef ~/.gitconfig ]] &&
+   ! git config --global --get user.name >/dev/null &&
+   ! git config --global --get user.email >/dev/null &&
+   name=$(git config --file "$win" --get user.name) &&
+   email=$(git config --file "$win" --get user.email) &&
+   [[ -n "$name" && -n "$email" ]]; then
+    git config --global user.name "$name"
+    git config --global user.email "$email"
+    echo 'MSYS2 Git identity initialized from Windows.'
+fi
+# end
+'@
+    $copyIdentity.Replace([string][char]13, '') | & "$Dir\usr\bin\bash.exe" --login -s
+    if ($LASTEXITCODE) { throw 'MSYS2 Git 提交身份初始化失败。' }
+}
+
+function Install-MsysEnvironment {
+    $dir = Resolve-MsysRoot
+    $found = Test-MsysRoot $dir
+    if ($found) {
+        Write-Host "复用 MSYS2  $dir"
+    } else {
+        if (Test-Path -LiteralPath $dir) { throw "此目录已存在，但不是完整的 MSYS2 安装，已保留 $dir。" }
+        Write-Host "安装 MSYS2  $dir"
+    }
+    if ($WhatIf) {
+        Write-Host '检查 MSYS2 Git、OpenSSH、Perl、Make、rsync 等，配置 CMD 和 Bash，共用 Windows .ssh。'
+        return
+    }
+    if (!$found) {
+        $installer = Get-VerifiedDownload @{
+            Name = 'MSYS2'
+            Url = 'https://github.com/msys2/msys2-installer/releases/download/2026-12-16/msys2-x86_64-20261216.exe'
+            Hash = '1d2718a8800fc9d4c8a366118d45ff522d642021b41b47874cdd62fe436886e1'
+        }
+        $arguments = 'in --confirm-command --accept-messages --root "' + $dir.Replace('\','/') + '"'
+        $proc = Start-Process -FilePath $installer -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+        if ($proc.ExitCode -ne 0 -or !(Test-MsysRoot $dir)) { throw "MSYS2 安装未完成，退出码 $($proc.ExitCode)。" }
+    }
+    $login = @(& "$dir\usr\bin\bash.exe" --login -c 'cygpath -wa ~')
+    if ($LASTEXITCODE -or !$login -or ![IO.Directory]::Exists($login[-1])) { throw '无法确认 MSYS2 用户目录。' }
+    $homeDir = $login[-1]
+    Install-MsysPackages $dir
+    Connect-MsysSsh $homeDir
+    Set-MsysGitIdentity $dir
+    Install-MsysCommands $dir
+    Set-MsysBashPath $dir $homeDir
+    Write-Host 'MSYS2 配置完成。新开 CMD 后运行 msys2 进入 UCRT64 Bash。'
+}
+
+if ($Msys2Only -and $SkipMsys2) { throw '-Msys2Only 与 -SkipMsys2 不能一起使用。' }
 if (-not [Environment]::Is64BitOperatingSystem -or $env:OS -ne 'Windows_NT') {
     throw '需要 Windows x64 和 PowerShell 5.1 或更高版本。'
 }
@@ -283,21 +534,24 @@ $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $paths = @()
 $apps = @{}
 Write-Host "程序安装目录  $root"
-if ((Test-Path -LiteralPath $config) -and -not (Test-NvimConfig $config)) {
+if (!$Msys2Only -and (Test-Path -LiteralPath $config) -and -not (Test-NvimConfig $config)) {
     throw "检测到其他 Neovim 配置。请先备份并移走 $config，脚本不会覆盖。"
 }
-foreach ($tool in $csc,"$env:SystemRoot\System32\curl.exe","$env:SystemRoot\System32\tar.exe") {
+$tools = @("$env:SystemRoot\System32\curl.exe","$env:SystemRoot\System32\tar.exe")
+if (!$Msys2Only) { $tools += $csc }
+foreach ($tool in $tools) {
     if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw "缺少 Windows 组件 $tool。" }
 }
 if (-not $WhatIf) {
-    if (Get-Process -Name SumatraPDF -ErrorAction SilentlyContinue) {
+    if (!$Msys2Only -and (Get-Process -Name SumatraPDF -ErrorAction SilentlyContinue)) {
         throw '请先关闭 SumatraPDF 再运行脚本，避免阅读器退出时覆盖新设置。'
     }
     [IO.Directory]::CreateDirectory($root) | Out-Null
-    Write-Host '安装期间请保持 SumatraPDF 和 Neovim 关闭。'
+    if (!$Msys2Only) { Write-Host '安装期间请保持 SumatraPDF 和 Neovim 关闭。' }
 }
 
 foreach ($pkg in $packages) {
+    if ($Msys2Only -and $pkg.Name -ne 'MinGit') { continue }
     $dest = Join-Path $root $pkg.Name
     $exe = Join-Path $dest $pkg.Bin
     if (-not [IO.File]::Exists($exe)) {
@@ -317,6 +571,12 @@ foreach ($pkg in $packages) {
     }
 }
 
+if ($Msys2Only) {
+    Install-MsysEnvironment
+    if (!$WhatIf) { Add-UserPath $paths }
+    return
+}
+
 $sumatraDir = [IO.Path]::GetDirectoryName($apps.SumatraPDF)
 $settings = "$env:LOCALAPPDATA\SumatraPDF\SumatraPDF-settings.txt"
 if ([IO.File]::Exists("$sumatraDir\SumatraPDF-settings.txt") -or
@@ -325,6 +585,7 @@ if ([IO.File]::Exists("$sumatraDir\SumatraPDF-settings.txt") -or
 }
 if ($WhatIf) {
     Install-TeX
+    if (!$SkipMsys2) { Install-MsysEnvironment }
     if (Test-NvimConfig $config) { Write-Host "保留当前配置  $config" }
     elseif (Test-NvimConfig $PSScriptRoot) { Write-Host "使用随附配置  $PSScriptRoot" }
     else { Write-Host "克隆  $repository (main)" }
@@ -338,6 +599,7 @@ Invoke-Tool $apps.Neovim @('--headless','-u','NONE','-i','NONE','-n',
     "+if !has('nvim-0.12') | echo 'Please update Neovim to 0.12+' | cquit | endif",'+qa')
 Install-TeX
 Install-NvimConfig
+if (!$SkipMsys2) { Install-MsysEnvironment }
 Add-UserPath $paths
 
 # 不运行 Lazy sync，以免升级或清理用户已有的插件。

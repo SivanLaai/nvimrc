@@ -77,7 +77,7 @@
 适用于 Windows 10/11 x64，需要可联网的 PowerShell 5.1、系统自带的 `curl.exe`、`tar.exe` 和 .NET Framework 4.x。请用平时写论文的 Windows 账户运行，选择自己可写的本地目录。
 
 1. 下载 [main 分支的 ZIP](https://github.com/SivanLaai/nvimrc/archive/refs/heads/main.zip)，完整解压。已有完整配置包可直接用。若仓库默认打开的是 `master`，请切换到 `main`。
-2. 关闭 Neovim 和 SumatraPDF。双击 [install.cmd](install.cmd)，在提示处按回车使用 **`D:\Program Files`**，或输入 `E:\Apps`、`F:/Program Files` 等目录。路径含空格时不需要额外引号。没有 D 盘时请直接输入其他目录，脚本不会自动改用 C 盘。
+2. 保存工作，关闭 Neovim、SumatraPDF 和 MSYS2 终端。双击 [install.cmd](install.cmd)，在提示处按回车使用 **`D:\Program Files`**，或输入 `E:\Apps`、`F:/Program Files` 等目录。路径含空格时不需要额外引号。没有 D 盘时请直接输入其他目录，脚本不会自动改用 C 盘。
 3. 等待安装完成。从开始菜单打开 **Neovim (WezTerm)**，或者重新打开 WezTerm，在论文目录运行 `nvim main.tex`。按下文的[快速自测](#快速自测)验证编译和双向跳转。
 
 如果 Windows 提示下载的脚本无法运行，请先核对文件来源和内容。确认可信后，可在 ZIP 的「属性」中解除锁定，再重新解压。脚本不会永久修改 PowerShell 执行策略。
@@ -87,6 +87,30 @@
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -WhatIf
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -InstallDir "E:\Program Files"
+```
+
+### 在 CMD 和 MSYS2 Bash 里工作
+
+完整安装会一并配置 MSYS2。已经装好 Neovim 时，在配置目录打开 CMD，执行下面的第二条命令即可单独配置 MSYS2 和 Windows Git。第一条只预览，不会写入文件。
+
+```bat
+install.cmd -Msys2Only -InstallDir "E:\Program Files" -WhatIf
+install.cmd -Msys2Only -InstallDir "E:\Program Files"
+```
+
+- 脚本优先复用安装目录、PATH、开始菜单或常用位置中的 MSYS2。找不到时，从官方发布页下载经 SHA-256 校验的安装程序，安装到所选目录下的 `msys64`。如需指定安装位置，可加 `-Msys2Dir "D:\msys64"`。[MSYS2 官方安装指南](https://www.msys2.org/docs/installer/)建议新装时使用不含空格的较短路径。
+- Windows 复用现有 Git，缺少时补装 MinGit。MSYS2 缺包时会用 pacman 更新并补装 Git、OpenSSH、Perl、Make、patch、rsync、zip、unzip、diffutils 和 Bash 补全。请先保存工作并关闭正在使用的 MSYS2 终端。默认下载源较慢时可加 `-Msys2ChinaMirror`，只在本次安装中使用随 MSYS2 提供的国内 HTTPS 镜像。要在完整安装中略过这一部分，可加 `-SkipMsys2`。
+- **共用 SSH 目录**　MSYS2 的 `~/.ssh` 通过 [Windows 目录联接](https://learn.microsoft.com/zh-cn/windows/win32/fileio/hard-links-and-junctions) 指向 `%USERPROFILE%\.ssh`。修改或删除其中的文件会同时影响两边。已有独立目录时脚本会保留并提示处理。两边的 SSH 客户端和代理进程仍各自运行。
+- **Git 提交身份**　MSYS2 未设置全局姓名和邮箱时，首次从 Windows 用户的 `.gitconfig` 复制这两项。其余 Git 配置各自管理，后续修改不会同步。
+- **命令入口**　重开终端后，CMD 中输入 `msys2` 或 `bash`，在当前目录进入 UCRT64 Bash。用 `exit` 返回。若另有 WSL 或 Bash，优先使用 `msys2`。CMD 只加入 `msys64\nvimrc-cmd` 下的启动脚本，保留 Windows 自己的 Git、SSH 和 Perl。Bash 通过登录文件加载 `~/.config/nvimrc/windows-tools.sh`，使用 MSYS2 的 Git 和 SSH。用 `nvim` 或 `latexmk` 时会优先调用 Windows 版依赖。
+
+在新开的 CMD 中做本地检查，第一行显示 CMD 的程序位置，最后一行在 Bash 里检查共享目录，全程无需连接 SSH 服务器。
+
+```bat
+where git ssh msys2
+git --version
+ssh -V
+msys2 -c "git --version && ssh -V && test -d ~/.ssh && echo SSH-OK"
 ```
 
 ### 安装范围
@@ -151,6 +175,7 @@ $editor = (Get-Command nvim.exe -CommandType Application).Source
 
 | 文件 | 修改内容 |
 | --- | --- |
+| [install.cmd](install.cmd) 和 [install.ps1](install.ps1) | Windows 安装入口、MSYS2、CMD 与 Bash 工具配置 |
 | [init.lua](init.lua) 和 [lua/mappings.lua](lua/mappings.lua) | 前缀键和自定义快捷键 |
 | [lua/plugins/init.lua](lua/plugins/init.lua) 和 [lua/plugins/telescope.lua](lua/plugins/telescope.lua) | 插件、会话、项目识别规则 |
 | [lua/configs/vimtex.lua](lua/configs/vimtex.lua) | 持续编译、输出目录、预览和目录窗口 |
