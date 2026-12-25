@@ -38,6 +38,12 @@ local function use_shared_project()
   end
 end
 
+-- VimTeX runs the compiler through cmd.exe even when Neovim inherits Bash.
+-- Match VimTeX's quoting and avoid double-escaping Windows path separators.
+local function quote(path)
+  return vim.fn["vimtex#util#shellescape"](vim.fs.normalize(path))
+end
+
 function M.attach()
   if vim.fn.exists("b:vimtex.compiler.get_engine") ~= 1 then
     return
@@ -49,8 +55,8 @@ function M.attach()
   end
   local name = "Local\\nvim-vimtex-" .. vim.fn.sha256(key(main))
   local command = table.concat({
-    vim.fn.shellescape(vim.v.progpath), "-l", vim.fn.shellescape(worker),
-    vim.fn.getpid(), name, vim.fn.shellescape(vim.fn.exepath("latexmk")),
+    quote(vim.v.progpath), "-l", quote(worker),
+    vim.fn.getpid(), name, quote(vim.fn.exepath("latexmk")),
   }, " ")
   vim.cmd("let b:vimtex.compiler.executable = " .. vim.fn.string(command))
   vim.cmd("let b:vimtex.compiler.watch_name = " .. vim.fn.string(name))
