@@ -89,6 +89,19 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Wha
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -InstallDir "E:\Program Files"
 ```
 
+### 安装 WezTerm 配置
+
+完整安装会把 [wezterm.lua](wezterm/wezterm.lua) 和 [Catppuccin 配色](wezterm/lua/catppuccin.lua) 复制到 `%USERPROFILE%\.config\wezterm`。只需要装终端时，在解压后的项目目录里运行下面的命令，不会安装 Neovim、LaTeX 或 MSYS2。加上 `-WhatIf` 可以先预览。
+
+```bat
+install.cmd -WezTermOnly -InstallDir "E:\Program Files"
+```
+
+- **已有配置**　安装脚本会保留现有的 WezTerm 配置。需要手动合并时，请同时对照项目里的两个 Lua 文件。修改生效前可重新打开 WezTerm。
+- **启动环境**　默认打开 MINGW64。配置从安装脚本加入 PATH 的 `nvimrc-cmd` 找到 MSYS2，也可以设置环境变量 `MSYS2_ROOT` 指定包含 `msys2_shell.cmd` 的目录。找不到时打开 CMD。直接在 CMD 中输入 `msys2` 仍进入 UCRT64。
+- **常用操作**　`Alt + L` 打开启动菜单，包含可用的 MSYS2、CMD、PowerShell 和本机 `~/.ssh/config` 的简单 Host 别名。`Alt + F9` 选择标签页，`Ctrl + Shift + H/J/K/L` 切换分屏，右键粘贴，`Ctrl + 单击` 打开链接。SSH 主机和密钥不会随配置分发。
+- **外观**　启动时最大化，使用 Catppuccin Mocha 和 Hack Nerd Font。缺少字体时，脚本校验并解压 [Hack Nerd Font](https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1) 到所选安装目录的 `HackNerdFont` 下，通过[字体目录](https://wezterm.org/config/lua/config/font_dirs.html)供 WezTerm 使用。背景图可选，放在 `wezterm.lua` 旁并命名为 `wez1_bg.jpg` 即可。没有图片时使用主题底色。
+
 ### 在 CMD 和 MSYS2 Bash 里工作
 
 完整安装会一并配置 MSYS2。已经装好 Neovim 时，在配置目录打开 CMD，执行下面的第二条命令即可单独配置 MSYS2 和 Windows Git。第一条只预览，不会写入文件。
@@ -165,6 +178,8 @@ $editor = (Get-Command nvim.exe -CommandType Application).Source
 
 ### 常见问题
 
+- **Gitsigns 报 `ENOENT ... 'git'`**　安装或更换 Git 后，旧终端可能仍沿用旧的 PATH。Neovim 在 Windows 上找不到 Git 时会从系统和用户 PATH 重新查找，只给当前编辑器补上 Git 目录。运行 `:echo exepath('git')` 检查。若结果为空，请在新开的 CMD 里运行 `where git`。若 CMD 也找不到，可运行 `install.cmd -Msys2Only` 补装 Git 和 MSYS2 工具。完全退出并重新打开 WezTerm 可让各终端继承最新的 PATH。
+
 - **保存后 PDF 没更新**　先看 `:VimtexStatus`，停止时按 `,lc`。有错误时用 `:VimtexErrors` 查看第一条错误，再检查 `build/main.log`。
 - **双击源码没有跳转**　检查 `:set filetype?` 是否为 `tex`、`:set mouse?` 是否包含 `a`，再用 `:verbose nmap <2-LeftMouse>` 查看映射。试运行 `:VimtexView` 可区分鼠标问题和预览问题。
 - **PDF 跳不回源码**　确认打开了本次编译的 PDF，且旁边有对应的 SyncTeX 文件。检查上面生成的两个绝对路径、启动器和 Lua 脚本，再确认论文仍在 Neovim 里打开。
@@ -176,6 +191,7 @@ $editor = (Get-Command nvim.exe -CommandType Application).Source
 | 文件 | 修改内容 |
 | --- | --- |
 | [install.cmd](install.cmd) 和 [install.ps1](install.ps1) | Windows 安装入口、MSYS2、CMD 与 Bash 工具配置 |
+| [wezterm/wezterm.lua](wezterm/wezterm.lua) 和 [配色文件](wezterm/lua/catppuccin.lua) | 终端外观、快捷键、默认 Shell 和启动菜单 |
 | [init.lua](init.lua) 和 [lua/mappings.lua](lua/mappings.lua) | 前缀键和自定义快捷键 |
 | [lua/plugins/init.lua](lua/plugins/init.lua) 和 [lua/plugins/telescope.lua](lua/plugins/telescope.lua) | 插件、会话、项目识别规则 |
 | [lua/configs/vimtex.lua](lua/configs/vimtex.lua) | 持续编译、输出目录、预览和目录窗口 |

@@ -8,7 +8,7 @@ local highlights = require "highlights"
 local M = {}
 
 M.base46 = {
-	theme = "onedark",
+	theme = "bearded-arc",
 
 	-- hl_override = {
 	-- 	Comment = { italic = true },
@@ -24,8 +24,8 @@ M.base46 = {
 -- }
 
 M.ui = {
-	theme = "onedark",
-	theme_toggle = { "onedark", "one_light" },
+	theme = "bearded-arc",
+	theme_toggle = { "onedark", "bearded-arc" },
 
 	hl_override = highlights.override,
 	hl_add = highlights.add,

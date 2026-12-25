@@ -1,6 +1,28 @@
 vim.g.base46_cache = vim.fn.stdpath "data" .. "/base46/"
 vim.g.mapleader = ","
 
+-- A running WezTerm can pass down PATH from before Git was installed.
+-- Recover only Git's directory, before lazy.nvim or Gitsigns can start Git.
+if vim.fn.has("win32") == 1 and vim.fn.executable("git.exe") == 0 then
+  local shell = vim.env.SystemRoot .. "/System32/WindowsPowerShell/v1.0/powershell.exe"
+  local lookup = [[
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $env:Path = [Environment]::ExpandEnvironmentVariables(
+      [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
+      [Environment]::GetEnvironmentVariable('Path','User'))
+    (Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+  ]]
+  local ok, result = pcall(function()
+    return vim.system({ shell, "-NoProfile", "-NonInteractive", "-Command", lookup }, { text = true }):wait(3000)
+  end)
+  if ok and result.code == 0 then
+    local exe = vim.trim(result.stdout)
+    if exe ~= "" and vim.fn.executable(exe) == 1 then
+      vim.env.PATH = vim.fs.dirname(exe) .. ";" .. vim.env.PATH
+    end
+  end
+end
+
 -- bootstrap lazy and all plugins
 local lazypath = vim.fn.stdpath "data" .. "/lazy/lazy.nvim"
 

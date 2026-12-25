@@ -8,12 +8,15 @@
   .\install.ps1 -InstallDir 'E:\Tools' -WhatIf
 .EXAMPLE
   .\install.ps1 -Msys2Only -InstallDir 'E:\Program Files' -Msys2ChinaMirror
+.EXAMPLE
+  .\install.ps1 -WezTermOnly -InstallDir 'E:\Program Files'
 #>
 [CmdletBinding()]
 param(
     [string]$InstallDir,
     [string]$Msys2Dir,
     [switch]$Msys2Only,
+    [switch]$WezTermOnly,
     [switch]$SkipMsys2,
     [switch]$Msys2ChinaMirror,
     [switch]$WhatIf
@@ -196,6 +199,59 @@ function Install-TeX {
     }
 }
 
+# Only distribute the two Lua files, never local pictures, fonts or host data.
+$weztermFiles = @('lua\catppuccin.lua','wezterm.lua')
+
+function Copy-WezTermConfig([string]$Source, [string]$Destination) {
+    [IO.Directory]::CreateDirectory("$Destination\lua") | Out-Null
+    foreach ($file in $weztermFiles) {
+        [IO.File]::Copy("$Source\$file", "$Destination\$file", $false)
+    }
+}
+
+function Install-WezTermFont([string]$Destination) {
+    $available = & $apps.WezTerm --skip-config ls-fonts --list-system
+    if ($LASTEXITCODE -eq 0 -and ($available -match '"Hack Nerd Font"')) { return }
+    # Keep this font local to WezTerm. No administrator rights or registry edits.
+    $font = @{
+        Name = 'HackNerdFont'; Bin = 'HackNerdFont-Regular.ttf'
+        Url = 'https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/Hack.zip'
+        Hash = 'fa24da7de7cefe7766614d27762570b20453c852fc1d5b657111666df9a5e449'
+    }
+    $folder = Join-Path $root $font.Name
+    if (![IO.File]::Exists("$folder\$($font.Bin)")) {
+        Install-PortablePackage $font $folder
+    }
+    New-Item -ItemType Junction -Path "$Destination\fonts" -Target $folder | Out-Null
+}
+
+function Install-WezTermConfig {
+    $destination = Join-Path $env:USERPROFILE '.config\wezterm'
+    $exeDir = [IO.Path]::GetDirectoryName($apps.WezTerm)
+    $other = @("$exeDir\wezterm.lua", "$env:USERPROFILE\.wezterm.lua", "$destination\wezterm.lua",
+        "$destination\lua\catppuccin.lua")
+    if ($env:XDG_CONFIG_HOME) { $other += "$env:XDG_CONFIG_HOME\wezterm\wezterm.lua" }
+    if ($env:WEZTERM_CONFIG_FILE -or ($other | Where-Object { Test-Path -LiteralPath $_ })) {
+        Write-Host '保留已有 WezTerm 配置，不覆盖个人设置。'
+        return
+    }
+    Write-Host "配置 WezTerm  $destination  (Catppuccin Mocha / Hack Nerd Font)"
+    if ($WhatIf) { return }
+    # The standalone installer may have cloned nvimrc into the config directory.
+    $source = "$PSScriptRoot\wezterm"
+    if (![IO.File]::Exists("$source\wezterm.lua")) { $source = "$config\wezterm" }
+    foreach ($file in $weztermFiles) {
+        if (![IO.File]::Exists("$source\$file")) {
+            throw "缺少 wezterm\$file。请完整解压配置包后运行 install.cmd -WezTermOnly。"
+        }
+    }
+    [IO.Directory]::CreateDirectory($destination) | Out-Null
+    if (!(Test-Path -LiteralPath "$destination\fonts")) {
+        Install-WezTermFont $destination
+    }
+    Copy-WezTermConfig $source $destination
+}
+
 function Test-NvimConfig([string]$Dir) {
     foreach ($f in 'init.lua','lazy-lock.json','lua\configs\tex_engine.lua',
         'after\ftplugin\tex.lua','script\sumatra-inverse.cs','script\sumatra-inverse.lua') {
@@ -215,6 +271,9 @@ function Install-NvimConfig {
                 foreach ($item in 'init.lua','lazy-lock.json','lua','after','README.md','LICENSE',
                     'script\sumatra-inverse.cs','script\sumatra-inverse.lua','install.ps1','install.cmd') {
                     Copy-Item -LiteralPath "$PSScriptRoot\$item" -Destination "$target\$item" -Recurse
+                }
+                if ([IO.File]::Exists("$PSScriptRoot\wezterm\wezterm.lua")) {
+                    Copy-WezTermConfig "$PSScriptRoot\wezterm" "$target\wezterm"
                 }
             } else {
                 Write-Host "从 $repository 下载 main 分支"
@@ -507,6 +566,8 @@ function Install-MsysEnvironment {
     Write-Host 'MSYS2 配置完成。新开 CMD 后运行 msys2 进入 UCRT64 Bash。'
 }
 
+if ($Msys2Only -and $WezTermOnly) { throw '-Msys2Only 与 -WezTermOnly 不能一起使用。' }
+$fullInstall = !$Msys2Only -and !$WezTermOnly
 if ($Msys2Only -and $SkipMsys2) { throw '-Msys2Only 与 -SkipMsys2 不能一起使用。' }
 if (-not [Environment]::Is64BitOperatingSystem -or $env:OS -ne 'Windows_NT') {
     throw '需要 Windows x64 和 PowerShell 5.1 或更高版本。'
@@ -534,24 +595,25 @@ $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $paths = @()
 $apps = @{}
 Write-Host "程序安装目录  $root"
-if (!$Msys2Only -and (Test-Path -LiteralPath $config) -and -not (Test-NvimConfig $config)) {
+if ($fullInstall -and (Test-Path -LiteralPath $config) -and -not (Test-NvimConfig $config)) {
     throw "检测到其他 Neovim 配置。请先备份并移走 $config，脚本不会覆盖。"
 }
 $tools = @("$env:SystemRoot\System32\curl.exe","$env:SystemRoot\System32\tar.exe")
-if (!$Msys2Only) { $tools += $csc }
+if ($fullInstall) { $tools += $csc }
 foreach ($tool in $tools) {
     if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw "缺少 Windows 组件 $tool。" }
 }
 if (-not $WhatIf) {
-    if (!$Msys2Only -and (Get-Process -Name SumatraPDF -ErrorAction SilentlyContinue)) {
+    if ($fullInstall -and (Get-Process -Name SumatraPDF -ErrorAction SilentlyContinue)) {
         throw '请先关闭 SumatraPDF 再运行脚本，避免阅读器退出时覆盖新设置。'
     }
     [IO.Directory]::CreateDirectory($root) | Out-Null
-    if (!$Msys2Only) { Write-Host '安装期间请保持 SumatraPDF 和 Neovim 关闭。' }
+    if ($fullInstall) { Write-Host '安装期间请保持 SumatraPDF 和 Neovim 关闭。' }
 }
 
 foreach ($pkg in $packages) {
     if ($Msys2Only -and $pkg.Name -ne 'MinGit') { continue }
+    if ($WezTermOnly -and $pkg.Name -ne 'WezTerm') { continue }
     $dest = Join-Path $root $pkg.Name
     $exe = Join-Path $dest $pkg.Bin
     if (-not [IO.File]::Exists($exe)) {
@@ -571,8 +633,9 @@ foreach ($pkg in $packages) {
     }
 }
 
-if ($Msys2Only) {
-    Install-MsysEnvironment
+if (!$fullInstall) {
+    if ($Msys2Only) { Install-MsysEnvironment }
+    if ($WezTermOnly) { Install-WezTermConfig }
     if (!$WhatIf) { Add-UserPath $paths }
     return
 }
@@ -585,6 +648,7 @@ if ([IO.File]::Exists("$sumatraDir\SumatraPDF-settings.txt") -or
 }
 if ($WhatIf) {
     Install-TeX
+    Install-WezTermConfig
     if (!$SkipMsys2) { Install-MsysEnvironment }
     if (Test-NvimConfig $config) { Write-Host "保留当前配置  $config" }
     elseif (Test-NvimConfig $PSScriptRoot) { Write-Host "使用随附配置  $PSScriptRoot" }
@@ -599,6 +663,7 @@ Invoke-Tool $apps.Neovim @('--headless','-u','NONE','-i','NONE','-n',
     "+if !has('nvim-0.12') | echo 'Please update Neovim to 0.12+' | cquit | endif",'+qa')
 Install-TeX
 Install-NvimConfig
+Install-WezTermConfig
 if (!$SkipMsys2) { Install-MsysEnvironment }
 Add-UserPath $paths
 
