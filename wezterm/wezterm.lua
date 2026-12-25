@@ -104,6 +104,40 @@ local mouse_bindings = {
     }
 }
 
+-- Use the active pane in each tab, including when focus moves between splits.
+local function folder_title(tab)
+    if tab.tab_title and tab.tab_title ~= "" then
+        return tab.tab_title
+    end
+
+    local pane = tab.active_pane
+    local cwd = pane.current_working_dir
+    if cwd then
+        -- Url.file_path decodes spaces and UTF-8. Older builds pass a URI string.
+        local path = cwd.file_path or tostring(cwd):gsub("%%(%x%x)", function(hex)
+            return string.char(tonumber(hex, 16))
+        end)
+        local name = path:match("([^/\\]+)[/\\]*$") or "/"
+        if name:match("^%a:$") then return name .. "\\" end
+        return (name:gsub("%c", " "))
+    end
+
+    local process = pane.foreground_process_name or ""
+    return process:match("[^/\\]+$") or "Terminal"
+end
+
+wezterm.on("format-tab-title", function(tab, _, _, _, _, max_width)
+    local text = string.format(" %d · %s ", tab.tab_index + 1, folder_title(tab))
+    if wezterm.column_width(text) > max_width then
+        text = wezterm.truncate_right(text, math.max(0, max_width - 1)) .. "…"
+    end
+    return { { Text = text } }
+end)
+
+wezterm.on("format-window-title", function(tab)
+    return folder_title(tab) .. " · WezTerm"
+end)
+
 wezterm.on( "update-right-status", function(window)
     local date = wezterm.strftime("%Y-%m-%d %H:%M:%S ")
     window:set_right_status(
@@ -146,6 +180,7 @@ end
 
 return {
     use_fancy_tab_bar = false,
+    tab_max_width = 32,
     detect_password_input = true,
     colors = catppuccin,
     -- color_scheme = "Batman",
