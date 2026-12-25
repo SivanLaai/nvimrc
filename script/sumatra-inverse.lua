@@ -26,36 +26,36 @@ local function wezterm_parent(pid)
   end
 end
 
--- VimTeX compares full source paths case-sensitively. On Windows, project.nvim
--- may store e:\... while SyncTeX reports E:\... for the very same file.
+-- SumatraPDF and the editor can disagree on both case and separators.
+-- Compare full paths, then give VimTeX the exact spelling it uses locally.
+local function key(path)
+  return vim.fn.tolower(vim.fs.normalize(path, { expand_env = false }))
+end
+
+local target = key(vim.fn.resolve(file))
 local function project_source(channel)
-  local projects = vim.rpcrequest(channel, "nvim_eval",
-    "map(vimtex#state#list_all(), {_, p -> [p.root, p.get_sources()]})")
-  local target = vim.fn.tolower(vim.fn.resolve(file))
+  -- Run paths#join in the editor: MSYS2 Bash and CMD have different 'shellslash'.
+  local query = "map(vimtex#state#list_all(), {_, p -> ["
+    .. "has_key(get(p, 'compiler', {}), 'is_running') && p.compiler.is_running(),"
+    .. "map(p.get_sources(#{refresh: v:true}), {_, x -> vimtex#paths#join(p.root, x)})]})"
+  local projects = vim.rpcrequest(channel, "nvim_eval", query)
+  local fallback
   for _, project in ipairs(projects) do
-    local root, sources = unpack(project)
-    for _, relative in ipairs(sources) do
-      local source = vim.fn["vimtex#paths#join"](root, relative)
-      if vim.fn.tolower(source) == target then
-        return source
+    local running, sources = unpack(project)
+    for _, source in ipairs(sources) do
+      if key(source) == target then
+        if running == 1 then
+          return source, true
+        end
+        fallback = source
       end
     end
   end
+  return fallback, false
 end
 
-local function jump(channel)
-  local function inverse(path)
-    return vim.rpcrequest(channel, "nvim_call_function", "vimtex#view#inverse_search", { line, path, 0 })
-  end
-
-  local result = inverse(file)
-  if result == -2 and vim.fn.has("win32") == 1 then
-    -- Retry only a complete path found in this instance's own project list.
-    local source = project_source(channel)
-    if source then
-      result = inverse(source)
-    end
-  end
+local function jump(channel, source)
+  local result = vim.rpcrequest(channel, "nvim_call_function", "vimtex#view#inverse_search", { line, source, 0 })
   if result ~= 0 then
     return false
   end
@@ -78,14 +78,35 @@ local function jump(channel)
   return true
 end
 
--- Prefer the most recently registered instance. Ignore closed server pipes.
-for _, server in ipairs(vim.fn.reverse(vim.fn.readfile(servers))) do
+-- A second editor can have the same project open without owning its watcher.
+-- Try running compilers first, then idle matches in reverse registration order.
+local idle = {}
+local function try_server(server, source)
   local ok, channel = pcall(vim.fn.sockconnect, "pipe", server, { rpc = true })
-  if ok and channel > 0 then
-    local success, matched = pcall(jump, channel)
-    vim.fn.chanclose(channel)
-    if success and matched then
-      break
-    end
+  if not ok or channel <= 0 then
+    return false
   end
+  local success, matched = pcall(function()
+    if not source then
+      local path, running = project_source(channel)
+      if not path then
+        return false
+      end
+      if not running then
+        table.insert(idle, { server, path })
+        return false
+      end
+      source = path
+    end
+    return jump(channel, source)
+  end)
+  vim.fn.chanclose(channel)
+  return success and matched
+end
+
+for _, server in ipairs(vim.fn.reverse(vim.fn.readfile(servers))) do
+  if try_server(server) then return end
+end
+for _, match in ipairs(idle) do
+  if try_server(unpack(match)) then return end
 end
