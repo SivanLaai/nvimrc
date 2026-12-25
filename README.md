@@ -99,7 +99,7 @@ install.cmd -WezTermOnly -InstallDir "E:\Program Files"
 
 - **已有配置**　安装脚本会保留现有的 WezTerm 配置。需要手动合并时，请同时对照项目里的两个 Lua 文件。修改生效前可重新打开 WezTerm。
 - **启动环境**　默认打开 MINGW64。配置从安装脚本加入 PATH 的 `nvimrc-cmd` 找到 MSYS2，也可以设置环境变量 `MSYS2_ROOT` 指定包含 `msys2_shell.cmd` 的目录。找不到时打开 CMD。直接在 CMD 中输入 `msys2` 仍进入 UCRT64。
-- **标签页和窗口标题**　每个标签页显示序号和当前工作目录的文件夹名，例如 `1 · TCAD26`。窗口标题显示 `TCAD26 · WezTerm`。切换分屏时，标题跟随当前窗格。手动设置的标签名优先，无法获取目录时显示程序名。
+- **标签页和窗口标题**　标签页显示序号、当前文件夹和程序名，例如 `1 · TCAD26 · nvim`。窗口标题显示 `TCAD26 · nvim`。切换分屏时，标题跟随当前窗格。Windows 下，Neovim 启动的语言服务和编译程序仍显示为 `nvim`。手动命名的标签保留原名，窗口标题会在自定义名称后加上程序名。
 - **常用操作**　`Alt + L` 打开启动菜单，包含可用的 MSYS2、CMD、PowerShell 和本机 `~/.ssh/config` 的简单 Host 别名。`Alt + F9` 选择标签页，`Ctrl + Shift + H/J/K/L` 切换分屏，右键粘贴，`Ctrl + 单击` 打开链接。SSH 主机和密钥不会随配置分发。
 - **外观**　启动时最大化，使用 Catppuccin Mocha 和 Hack Nerd Font。缺少字体时，脚本校验并解压 [Hack Nerd Font](https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1) 到所选安装目录的 `HackNerdFont` 下，通过[字体目录](https://wezterm.org/config/lua/config/font_dirs.html)供 WezTerm 使用。背景图可选，放在 `wezterm.lua` 旁并命名为 `wez1_bg.jpg` 即可。没有图片时使用主题底色。
 

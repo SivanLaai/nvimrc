@@ -104,6 +104,40 @@ local mouse_bindings = {
     }
 }
 
+-- On Windows the reported foreground process can be a child such as texlab.
+-- Walk its parents only when the PID changes, outside the title callbacks.
+local windows = wezterm.target_triple:find("windows", 1, true)
+local function update_editor(pane)
+    local key = "nvimrc_pane_" .. pane:pane_id()
+    local proc = pane:get_foreground_process_info()
+    if not proc then
+        wezterm.GLOBAL[key] = nil
+        return
+    end
+    local cached = wezterm.GLOBAL[key]
+    if cached and cached.pid == proc.pid then return end
+
+    local current = proc
+    local in_nvim = false
+    for _ = 1, 8 do
+        if not current then break end
+        if current.name:lower() == "nvim.exe" then
+            in_nvim = true
+            break
+        end
+        if current.ppid == 0 or current.ppid == wezterm.procinfo.pid() then break end
+        current = wezterm.procinfo.get_info_for_pid(current.ppid)
+    end
+    wezterm.GLOBAL[key] = { pid = proc.pid, in_nvim = in_nvim }
+end
+
+local function program_name(pane)
+    local cached = windows and wezterm.GLOBAL["nvimrc_pane_" .. pane.pane_id]
+    if cached and cached.in_nvim then return "nvim" end
+    local name = (pane.foreground_process_name or ""):match("[^/\\]+$") or ""
+    return (name:gsub("%.[Ee][Xx][Ee]$", ""))
+end
+
 -- Use the active pane in each tab, including when focus moves between splits.
 local function folder_title(tab)
     if tab.tab_title and tab.tab_title ~= "" then
@@ -121,13 +155,20 @@ local function folder_title(tab)
         if name:match("^%a:$") then return name .. "\\" end
         return (name:gsub("%c", " "))
     end
+end
 
-    local process = pane.foreground_process_name or ""
-    return process:match("[^/\\]+$") or "Terminal"
+local function pane_title(tab)
+    local folder = folder_title(tab)
+    local program = program_name(tab.active_pane)
+    if not folder then return program ~= "" and program or "Terminal" end
+    if program == "" or folder == program then return folder end
+    return folder .. " · " .. program
 end
 
 wezterm.on("format-tab-title", function(tab, _, _, _, _, max_width)
-    local text = string.format(" %d · %s ", tab.tab_index + 1, folder_title(tab))
+    local title = tab.tab_title
+    if not title or title == "" then title = pane_title(tab) end
+    local text = string.format(" %d · %s ", tab.tab_index + 1, title)
     if wezterm.column_width(text) > max_width then
         text = wezterm.truncate_right(text, math.max(0, max_width - 1)) .. "…"
     end
@@ -135,10 +176,11 @@ wezterm.on("format-tab-title", function(tab, _, _, _, _, max_width)
 end)
 
 wezterm.on("format-window-title", function(tab)
-    return folder_title(tab) .. " · WezTerm"
+    return pane_title(tab)
 end)
 
-wezterm.on( "update-right-status", function(window)
+wezterm.on("update-status", function(window, pane)
+    if windows then pcall(update_editor, pane) end
     local date = wezterm.strftime("%Y-%m-%d %H:%M:%S ")
     window:set_right_status(
         wezterm.format(
